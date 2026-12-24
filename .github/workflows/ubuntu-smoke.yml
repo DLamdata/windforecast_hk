@@ -1,0 +1,60 @@
+name: Check Ubuntu forecast without publishing
+on:
+  push:
+    branches: [debug/ubuntu-forecast]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scrape_weather_data.R
+          sparse-checkout-cone-mode: false
+      - name: Install R and dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates r-base-core \
+            r-cran-curl r-cran-data.table r-cran-xml r-cran-lubridate \
+            r-cran-ggplot2 r-cran-scales fonts-dejavu-core
+      - name: Run in a clean temporary directory
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          cp scrape_weather_data.R "$work/"
+          cd "$work"
+          mkdir -p {data,plots}/{metno,open_meteo}
+          Rscript --version
+          Rscript scrape_weather_data.R
+          python3 - <<'PY'
+          import csv, datetime, math, re, struct
+          from pathlib import Path
+          root = Path(".")
+          met, = root.glob("data/metno/*.csv")
+          ens, = root.glob("data/open_meteo/*.csv")
+          rows = list(csv.DictReader(met.open()))
+          assert {r["location"] for r in rows} == {"Stanley", "HVRC", "Ngong_Ping"}
+          assert all(math.isclose(float(r["windSpeed_mps"]) * 3.6, float(r["windSpeed_kmh"])) for r in rows)
+          hkt = datetime.timezone(datetime.timedelta(hours=8))
+          stamp = min(datetime.datetime.fromisoformat(r["forecast_termin"].replace("Z","+00:00")) for r in rows)
+          assert stamp.astimezone(hkt).strftime("%Y%m%dT%H%M") in met.name
+          data = list(csv.DictReader(ens.open()))
+          winds = [k for k in data[0] if k.startswith("windspeed_")]
+          assert winds and all("(km/h)" in k for k in winds)
+          empty = [k for k in winds if not any(r[k] and math.isfinite(float(r[k])) for r in data)]
+          assert len(empty) < len(winds)
+          if empty:
+              print("::warning::Empty wind columns", empty)
+          plots = list(root.glob("plots/*/*.png"))
+          assert len(plots) == 3
+          for p in plots:
+              b = p.read_bytes()
+              assert b.startswith(b"\x89PNG\r\n\x1a\n") and len(b) > 10000
+              assert min(struct.unpack(">II", b[16:24])) >= 1000
+          links = re.findall(r"main/(plots/[^)]+)", Path("README.md").read_text())
+          assert len(links) == 2 and all(Path(link) in plots for link in links)
+          print(met, len(rows), ens, len(data), links)
+          PY
