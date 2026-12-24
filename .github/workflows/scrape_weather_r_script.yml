@@ -9,16 +9,21 @@ name: Scrape and plot wind forecast
 jobs:
   render:
     name: Scrape and plot wind forecast
-    runs-on: macOS-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v3
-      - uses: r-lib/actions/setup-r@v2
-      - name: Install dependencies
-        run: Rscript -e 'install.packages(c("curl", "data.table", "XML", "lubridate", "ggplot2", "scales"))'
+      - uses: actions/checkout@v6
+      - name: Install R and dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates r-base-core \
+            r-cran-curl r-cran-data.table r-cran-xml r-cran-lubridate \
+            r-cran-ggplot2 r-cran-scales fonts-dejavu-core
       - name: Scrape the data
         run: Rscript scrape_weather_data.R
       - name: Commit results
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m 'HK weather csv & Wind plot' || echo "No changes to commit"
           git push origin main || echo "No changes to commit"
